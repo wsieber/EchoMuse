@@ -94,6 +94,7 @@ import em_limiter
 import em_mbc
 import em_scenes
 import em_shadow
+import em_wake_verify
 import em_health
 import em_wake_samples
 import em_oww_warmup
@@ -558,6 +559,9 @@ class Device:
         self.wake_clip_capture: bool = False
         self.wake_clip_min_score: float = 0.20
         self.wake_capture: em_wake_samples.WakeCapture = em_wake_samples.WakeCapture()
+        # The last 1.5 s of microphone audio, for the speech-to-text check of a
+        # controller-scored wake (em_wake_verify). Fed only while the check is on.
+        self.wake_verify_ring: em_wake_verify.Ring = em_wake_verify.Ring()
         # streamReply: play a reply from HA's early streaming signal rather than
         # TTS_END (em_earlytts). Read per turn by em_esphome. Config key:
         # streamReply. Off by default.
@@ -4112,6 +4116,40 @@ async def _stream_listen(device: Device):
                             await model_reset
                             continue
 
+                        # Speech-to-text check (em_wake_verify): only a wake
+                        # this controller scored has the whole word in its
+                        # ring. Command audio keeps flowing into voice_queue
+                        # while it runs, as it does during arbitration, and a
+                        # rejected wake stands down the way a ceded one does.
+                        if source == "controller" and em_wake_verify.SETTINGS.active:
+                            verdict = await em_wake_verify.check(
+                                device.device_id, device.wake_verify_ring,
+                                current_model_name)
+                            if not verdict.accept:
+                                device.oww_paused.clear()
+                                device.oww_paused_since = None
+                                device.last_wake = None
+                                await device.beam_unlock()
+                                dropped = 0
+                                while not device.voice_queue.empty():
+                                    try:
+                                        device.voice_queue.get_nowait()
+                                        dropped += 1
+                                    except asyncio.QueueEmpty:
+                                        break
+                                await leds_off(device)
+                                log.info(
+                                    f"[{device.device_id}] Wake rejected by the "
+                                    f"speech-to-text check ({verdict.reason}; "
+                                    f"score={score:.3f}, discarded {dropped} frames)"
+                                )
+                                em_dbwriter.submit(db.log_device,
+                                    device.device_id, "info", "controller",
+                                    f"Wake rejected by speech-to-text check ({verdict.reason})"
+                                )
+                                await model_reset
+                                continue
+
                         # "wakeword-dev" rather than a separate field: every
                         # reader of trigger already matches on the "wakeword"
                         # prefix (including _persist_turn's shadow block), so
@@ -5755,6 +5793,8 @@ async def handle_data(ws: WebSocketServerProtocol, secure: bool = False):
                 pcm = raw[MIC_HEADER_LEN:]
                 # Keep bounded pre-roll only while capture is enabled. The
                 # capture object owns the ring and post-roll limits.
+                if em_wake_verify.SETTINGS.active:
+                    device.wake_verify_ring.feed(pcm)
                 if device.wake_clip_capture or device.wake_capture.active is not None:
                     completed = device.wake_capture.feed_audio(pcm)
                     if completed is not None:
