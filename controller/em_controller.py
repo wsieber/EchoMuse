@@ -94,6 +94,7 @@ import em_limiter
 import em_mbc
 import em_scenes
 import em_shadow
+import em_wake_sound
 import em_wake_verify
 import em_health
 import em_wake_samples
@@ -1280,6 +1281,29 @@ class Device:
         message, never delayed by the prime gate or dropped by a flush.
         """
         await self.send_control({"type": "play_cue", "cue": name})
+
+    async def play_wake_sound(self, pcm: bytes):
+        """
+        A short controller-supplied sound outside any turn (em_wake_sound):
+        speaker frames then EOS, as stream_speaker sends them, but without the
+        speaking flag, which belongs to a turn's reply and is cleared only by
+        _run_post_turn_playback. The writes take milliseconds; the device
+        plays the frames from its own buffer while the turn starts.
+        """
+        self.begin_data_stream()
+        try:
+            for offset in range(0, len(pcm), SPEAKER_BYTES):
+                chunk = pcm[offset:offset + SPEAKER_BYTES]
+                if len(chunk) < SPEAKER_BYTES:
+                    chunk = chunk + bytes(SPEAKER_BYTES - len(chunk))
+                await self.send_data(bytes([SPEAKER_FRAME_TYPE]) + chunk)
+        finally:
+            # Every stream ends with EOS, or the device's barge-in flush stays
+            # armed and swallows the next one (see stream_speaker).
+            try:
+                await asyncio.shield(self.send_data(bytes([SPEAKER_EOS_TYPE])))
+            except BaseException:
+                pass
 
     async def push_config(self, **kwargs):
         await self.send_control({"type": "config", **kwargs})
@@ -4160,7 +4184,11 @@ async def _stream_listen(device: Device):
                         # arbitration: a ceded or HA-less wake `continue`d above
                         # and stays silent. A private-listening wake gets its
                         # sound from listen_ack instead, on the Echo.
-                        if getattr(device, "wake_sound", False) and device.wake_cue_capable:
+                        # A custom wake sound (em_wake_sound, WAKE_SOUND_FILE)
+                        # replaces the tone for a wake this controller scored.
+                        if em_wake_sound.PCM and source == "controller":
+                            await device.play_wake_sound(em_wake_sound.PCM)
+                        elif getattr(device, "wake_sound", False) and device.wake_cue_capable:
                             await device.play_cue("wake")
                         await _run_voice_locked(device, trigger_label=f"{label}({score:.3f})", is_wakeword=True)
                         # Back to ch6 omni for wake listening. Belt-and-braces

@@ -119,6 +119,7 @@ COPY em_support.py .
 COPY em_shadow.py .
 COPY em_wake_samples.py .
 COPY em_wake_verify.py .
+COPY em_wake_sound.py .
 COPY em_barge.py .
 COPY em_earlytts.py .
 COPY em_ns.py .
