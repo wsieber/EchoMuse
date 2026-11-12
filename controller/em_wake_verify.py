@@ -65,6 +65,11 @@ MODES = ("off", "log", "enforce")
 # boo.", "Okay, now who?".
 _NABU_TAILS = frozenset({"boo", "bu", "who", "wu", "woo", "lou", "poo", "vu", "voo"})
 
+# How speech-to-text writes "Star Command" said from across a room:
+# "Starkman.", "Stark, ma'am.".
+_STARKMAN_WORDS = frozenset({"starkman", "starkmann", "starkmen"})
+_STARK_TAILS = frozenset({"man", "maam", "mam", "men"})
+
 
 @dataclass(frozen=True)
 class Settings:
@@ -157,8 +162,9 @@ def phrase_for_model(model: str) -> str:
 
 
 def words_of(text: str) -> list[str]:
-    """Lowercase letters and digits, "ok" read as "okay", and "okay now boo"
-    (and the other _NABU_TAILS) read as "okay nabu"."""
+    """Lowercase letters and digits, "ok" read as "okay", "okay now boo"
+    (and the other _NABU_TAILS) read as "okay nabu", and "starkman" or
+    "stark man" (and the other _STARK_TAILS) read as "star command"."""
     words = [w for w in re.split(r"[^0-9a-z']+", (text or "").lower().replace("'", "")) if w]
     words = ["okay" if w == "ok" else w for w in words]
     joined: list[str] = []
@@ -167,6 +173,14 @@ def words_of(text: str) -> list[str]:
         if (0 < i < len(words) - 1 and words[i - 1] == "okay" and words[i] == "now"
                 and words[i + 1] in _NABU_TAILS):
             joined.append("nabu")
+            i += 2
+            continue
+        if words[i] in _STARKMAN_WORDS:
+            joined += ["star", "command"]
+            i += 1
+            continue
+        if words[i] == "stark" and i < len(words) - 1 and words[i + 1] in _STARK_TAILS:
+            joined += ["star", "command"]
             i += 2
             continue
         joined.append(words[i])
