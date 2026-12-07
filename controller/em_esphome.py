@@ -1414,10 +1414,21 @@ class EchoMuseSatellite(SatelliteServerProtocol):
             # AssistSatelliteError("No wake word phrase provided") and ends the
             # run within milliseconds. Every turn worked, and the one flow that
             # asks the device to prove it heard a wake word could never finish.
+            #
+            # audio_settings is sent explicitly, as ESPHome firmware does. Left
+            # out, proto3 gives HA volume_multiplier=0.0 (aioesphomeapi 46.x
+            # reads the empty submessage field by field rather than falling
+            # back to its 1.0 default), and the pipeline multiplies every
+            # sample by zero: speech-to-text hears pure silence.
             self._send_one(api_pb2.VoiceAssistantRequest(
                 start=True,
                 conversation_id=self._conversation_id,
                 flags=VOICE_REQUEST_FLAGS_WAKE_WORD_DONE,
+                audio_settings=api_pb2.VoiceAssistantAudioSettings(
+                    noise_suppression_level=0,
+                    auto_gain=0,
+                    volume_multiplier=1.0,
+                ),
                 wake_word_phrase=wake_word_phrase,
             ))
 
